@@ -1,0 +1,24 @@
+services:
+  workbench:
+    build:
+      context: .
+      args:
+        INSTALL_PLAYWRIGHT: "false"
+    container_name: workbench
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - HOST=0.0.0.0
+      - DB_PATH=/app/data/workbench.db
+      - ENABLE_PLAYWRIGHT=false
+      # Optional: set a fixed API token for your Antigravity skill
+      # - WORKBENCH_API_TOKEN=change-me
+      # Optional: set a household passcode for login
+      # - WORKBENCH_PASSCODE=
+    volumes:
+      - workbench_data:/app/data
+
+volumes:
+  workbench_data:

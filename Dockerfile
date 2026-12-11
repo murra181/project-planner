@@ -21,6 +21,9 @@ FROM node:24-slim AS runtime
 ARG INSTALL_PLAYWRIGHT=false
 WORKDIR /app
 
+LABEL org.opencontainers.image.source="https://github.com/murra181/project-planner"
+LABEL org.opencontainers.image.description="Workbench: self-hosted project planner, unified inventory, and anti-fake-sale price tracker"
+
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOST=0.0.0.0

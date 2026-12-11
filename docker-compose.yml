@@ -1,9 +1,11 @@
 services:
   workbench:
-    build:
-      context: .
-      args:
-        INSTALL_PLAYWRIGHT: "false"
+    image: ghcr.io/murra181/project-planner:latest
+    # To build from source instead of pulling the prebuilt image, comment out `image:` above and uncomment `build:` below:
+    # build:
+    #   context: .
+    #   args:
+    #     INSTALL_PLAYWRIGHT: "false"
     container_name: workbench
     restart: unless-stopped
     ports:
@@ -13,6 +15,7 @@ services:
       - HOST=0.0.0.0
       - DB_PATH=/app/data/workbench.db
       - ENABLE_PLAYWRIGHT=false
+      - TZ=America/New_York
       # Optional: set a fixed API token for your Antigravity skill
       # - WORKBENCH_API_TOKEN=change-me
       # Optional: set a household passcode for login

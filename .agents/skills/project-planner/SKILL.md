@@ -31,20 +31,28 @@ straight into the **Workbench** app.
    - Tools & parts they already have on hand (cross-checking against `fetch-catalog`)
    - Budget ceiling and priority (`1` highest to `5` lowest)
 
-3. **Draft the structured Plan JSON**
+3. **Look up store URLs for unowned items**
+   For every **unowned** tool or retail material (`ownedQty` not set / `< qtyNeeded`,
+   excluding non-retail items like permits), use web search to find **at least
+   two verified direct product page URLs** from different retailers (e.g., Home
+   Depot, Amazon, Lowe's, Micro Center, SupplyHouse, Adafruit, Mouser, B&H).
+   - Only include exact, real product URLs directly returned by web search —
+     never guess or fabricate ASINs, SKUs, or URLs.
+
+4. **Draft the structured Plan JSON**
    Follow the exact contract in [plan-schema.md](./references/plan-schema.md):
    - Break work into logical **phases** (`key`, `name`, `description`) and ordered **tasks**.
    - Separate **reusable tools** (`itemType: "tool"`, `qtyNeeded: 1`) from **consumables/parts** (`itemType: "material"`, accurate `qtyNeeded` & `unit`).
    - Reuse matching items from `fetch-catalog` by setting `existingItemId` (or exact `name`) so Workbench preserves ownership status and avoids duplicate shopping entries.
-   - Include `estimatedUnitPriceDollars`, optional `targetPriceDollars` / `seededBaselineDollars`, and store `listings` (`url`, `label`) when known.
+   - Include `estimatedUnitPriceDollars`, optional `targetPriceDollars` / `seededBaselineDollars`, and the verified store `listings` (`url`, `label`).
    - Save the file to `plans/<slug>.json`.
 
-4. **Validate the Plan JSON**
+5. **Validate the Plan JSON**
    ```powershell
    node .agents/skills/project-planner/scripts/sync-plan.mjs validate plans/<slug>.json
    ```
 
-5. **Push into Workbench**
+6. **Push into Workbench**
    ```powershell
    node .agents/skills/project-planner/scripts/sync-plan.mjs push plans/<slug>.json
    ```

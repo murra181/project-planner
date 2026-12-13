@@ -62,6 +62,43 @@ export class PricingRepository {
     return row ? this.mapListing(row) : null;
   }
 
+  findListingsByNormalizedUrl(normalizedUrl: string): ListingRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM item_listings WHERE url = ?')
+      .all(normalizedUrl) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapListing(r));
+  }
+
+  findListingsByRetailerAndSku(retailer: RetailerType, externalSku: string): ListingRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM item_listings WHERE retailer = ? AND external_sku IS NOT NULL AND UPPER(external_sku) = UPPER(?)'
+      )
+      .all(retailer, externalSku) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapListing(r));
+  }
+
+  getLatestSnapshotForListing(listingId: string): SnapshotRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM price_snapshots
+         WHERE listing_id = ?
+         ORDER BY captured_at DESC, id DESC
+         LIMIT 1`
+      )
+      .get(listingId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      id: Number(row.id),
+      listingId: String(row.listing_id),
+      priceCents: Number(row.price_cents),
+      listPriceCents: row.list_price_cents != null ? Number(row.list_price_cents) : null,
+      inStock: Number(row.in_stock) === 1,
+      source: String(row.source) as SnapshotSource,
+      capturedAt: String(row.captured_at),
+    };
+  }
+
   private mapListing(r: Record<string, unknown>): ListingRecord {
     return {
       id: String(r.id),

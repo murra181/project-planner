@@ -1,28 +1,55 @@
 import type { CatalogRepository } from '../repositories/catalogRepo.js';
 import type { PricingRepository } from '../repositories/pricingRepo.js';
 import type { SettingsRepository } from '../repositories/settingsRepo.js';
+import type { CamelRssService } from './camelRssService.js';
 import type { PriceService } from './priceService.js';
 
 export class PriceScheduler {
   private timer: NodeJS.Timeout | null = null;
   private isRunning = false;
+  private isCamelRunning = false;
+  private lastCamelSyncMs = 0;
 
   constructor(
     private readonly catalogRepo: CatalogRepository,
     private readonly pricingRepo: PricingRepository,
     private readonly settingsRepo: SettingsRepository,
-    private readonly priceService: PriceService
+    private readonly priceService: PriceService,
+    private readonly camelRssService?: CamelRssService
   ) {}
 
   start(): void {
     if (this.timer) return;
-    // Tick every 5 minutes to inspect due listings politely
+    // Tick every 5 minutes to inspect due listings and CamelCamelCamel RSS feeds politely
     this.timer = setInterval(() => {
       void this.runDueChecksNow().catch((err) => {
         console.error('[PriceScheduler] Error during scheduled check:', err);
       });
+      void this.runCamelSyncIfDue().catch((err) => {
+        console.error('[PriceScheduler] Error during scheduled Camel RSS sync:', err);
+      });
     }, 5 * 60 * 1000);
     this.timer.unref();
+  }
+
+  private async runCamelSyncIfDue(): Promise<void> {
+    if (!this.camelRssService || this.isCamelRunning) return;
+    const settings = this.settingsRepo.getSettings();
+    if (!settings.camelRss.enabled || settings.camelRss.feeds.length === 0) return;
+
+    const intervalMs = settings.camelRss.checkIntervalMinutes * 60_000;
+    const nowMs = Date.now();
+    if (this.lastCamelSyncMs > 0 && nowMs - this.lastCamelSyncMs < intervalMs) {
+      return;
+    }
+
+    this.isCamelRunning = true;
+    try {
+      await this.camelRssService.syncAllFeeds(new Date(nowMs));
+      this.lastCamelSyncMs = Date.now();
+    } finally {
+      this.isCamelRunning = false;
+    }
   }
 
   stop(): void {

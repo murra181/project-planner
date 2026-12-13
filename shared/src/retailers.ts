@@ -27,6 +27,20 @@ export function extractAmazonAsin(rawUrl: string): string | null {
   }
 }
 
+const CAMEL_OR_AMAZON_ASIN_REGEX =
+  /(?:camelcamelcamel\.com\/(?:product|[^/]+\/product)\/|\/dp\/|\/gp\/product\/|\/ASIN\/|\/d\/)([A-Z0-9]{10})(?:[/?&#]|$)/i;
+
+export function extractCamelOrAmazonAsin(input: string): string | null {
+  if (!input) return null;
+  const fromAmazon = extractAmazonAsin(input);
+  if (fromAmazon) return fromAmazon;
+  const match = input.match(CAMEL_OR_AMAZON_ASIN_REGEX);
+  if (match?.[1]) {
+    return match[1].toUpperCase();
+  }
+  return null;
+}
+
 export function detectRetailer(rawUrl: string): RetailerType {
   try {
     const host = new URL(rawUrl).hostname.toLowerCase();
@@ -78,6 +92,23 @@ export function normalizeListingUrl(rawUrl: string): NormalizedListingInfo {
       const match = parsed.pathname.match(/\/(\d{6,14})(?:[/?#]|$)/);
       if (match?.[1]) {
         externalSku = match[1];
+      }
+    } catch {
+      // ignore
+    }
+  } else if (retailer === 'best_buy') {
+    try {
+      const parsed = new URL(rawUrl);
+      const skuParam = parsed.searchParams.get('skuId');
+      if (skuParam && /^\d{7}$/.test(skuParam)) {
+        externalSku = skuParam;
+      } else {
+        const pathMatch =
+          parsed.pathname.match(/\/site\/[^/]+\/(\d{7})\.p/i) ??
+          parsed.pathname.match(/\/(\d{7})\.p(?:[/?#]|$)/i);
+        if (pathMatch?.[1]) {
+          externalSku = pathMatch[1];
+        }
       }
     } catch {
       // ignore

@@ -11,6 +11,7 @@ import {
 import {
   api,
   type AlertEvent,
+  type ClipPriceResponse,
   type MasterCatalogItem,
   type ProjectSummary,
 } from './api/client';
@@ -39,6 +40,16 @@ export function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [catalog, setCatalog] = useState<MasterCatalogItem[]>([]);
   const [alerts, setAlerts] = useState<AlertEvent[]>([]);
+  const [pendingClip, setPendingClip] = useState<{
+    url: string;
+    price: number | string;
+    listPrice?: number | string | null;
+    inStock?: boolean;
+    title?: string;
+    response: ClipPriceResponse | null;
+    error?: string | null;
+  } | null>(null);
+  const [clipAttachItemId, setClipAttachItemId] = useState('');
 
   const loadData = async () => {
     const [pRes, cRes, aRes] = await Promise.all([
@@ -50,6 +61,64 @@ export function App() {
     setCatalog(cRes.items);
     setAlerts(aRes.alerts);
   };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const clipRaw = params.get('clip');
+    if (!clipRaw) return;
+    try {
+      const parsed = JSON.parse(clipRaw) as {
+        url?: string;
+        price?: number | string;
+        listPrice?: number | string | null;
+        inStock?: boolean;
+        title?: string;
+      };
+      if (parsed?.url && parsed.price != null) {
+        setPendingClip({
+          url: parsed.url,
+          price: parsed.price,
+          listPrice: parsed.listPrice ?? null,
+          inStock: parsed.inStock !== false,
+          title: parsed.title,
+          response: null,
+          error: null,
+        });
+      }
+    } catch {
+      // ignore malformed clip param
+    } finally {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!pendingClip || pendingClip.response || pendingClip.error || !authChecked || locked) {
+      return;
+    }
+    api
+      .clipPrice({
+        url: pendingClip.url,
+        price: pendingClip.price,
+        listPrice: pendingClip.listPrice ?? null,
+        inStock: pendingClip.inStock,
+        title: pendingClip.title,
+      })
+      .then((res) => {
+        setPendingClip((prev) => (prev ? { ...prev, response: res } : null));
+        void loadData();
+      })
+      .catch((err) => {
+        setPendingClip((prev) =>
+          prev
+            ? {
+                ...prev,
+                error: err instanceof Error ? err.message : 'Failed to process clipped price',
+              }
+            : null
+        );
+      });
+  }, [pendingClip, authChecked, locked]);
 
   useEffect(() => {
     api
@@ -195,6 +264,75 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full">
+        {pendingClip && (
+          <div className="mb-5 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-xs text-slate-100 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-emerald-300">
+                Browser Price Clipper: ${Number(pendingClip.price).toFixed(2)} ({pendingClip.title || pendingClip.url})
+              </div>
+              <button
+                onClick={() => setPendingClip(null)}
+                className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+              >
+                Dismiss
+              </button>
+            </div>
+            {pendingClip.error && <div className="text-rose-300">{pendingClip.error}</div>}
+            {pendingClip.response?.matched && (
+              <div className="flex flex-wrap items-center gap-2 text-slate-200">
+                <span>
+                  Updated {pendingClip.response.results.map((r) => `${r.itemName} (${r.evaluation.verdict})`).join(', ')}.
+                </span>
+                {pendingClip.response.results[0] && (
+                  <button
+                    onClick={() => setSelectedItemId(pendingClip.response!.results[0].itemId)}
+                    className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Open Item
+                  </button>
+                )}
+              </div>
+            )}
+            {pendingClip.response && !pendingClip.response.matched && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-slate-300">
+                  No existing listing matched this URL yet. Attach to an item:
+                </span>
+                <select
+                  value={clipAttachItemId}
+                  onChange={(e) => setClipAttachItemId(e.target.value)}
+                  className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                >
+                  <option value="">Select catalog item...</option>
+                  {catalog.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  disabled={!clipAttachItemId}
+                  onClick={async () => {
+                    if (!clipAttachItemId) return;
+                    const res = await api.clipPrice({
+                      url: pendingClip.url,
+                      price: pendingClip.price,
+                      listPrice: pendingClip.listPrice ?? null,
+                      inStock: pendingClip.inStock,
+                      title: pendingClip.title,
+                      itemId: clipAttachItemId,
+                    });
+                    setPendingClip({ ...pendingClip, response: res });
+                    await loadData();
+                  }}
+                  className="rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40"
+                >
+                  Attach &amp; Save Price
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         {tab === 'dashboard' && (
           <DashboardPage
             projects={projects}

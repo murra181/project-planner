@@ -178,6 +178,42 @@ export interface PlanImportSummary {
   listingsAdded: number;
 }
 
+export interface ClipPriceResponse {
+  matched: boolean;
+  createdListing: boolean;
+  normalizedUrl: string;
+  retailer: RetailerType;
+  externalSku: string | null;
+  results: Array<{
+    listingId: string;
+    itemId: string;
+    itemName: string;
+    retailer: RetailerType;
+    priceCents: number;
+    evaluation: SaleEvaluationResult;
+    alertCreated: boolean;
+    channelsSent: string[];
+  }>;
+}
+
+export interface CamelRssSyncResult {
+  feedsChecked: number;
+  itemsParsed: number;
+  listingsMatched: number;
+  snapshotsRecorded: number;
+  alertsCreated: number;
+  feedResults: Array<{
+    feedId: string;
+    name: string;
+    ok: boolean;
+    parsed: number;
+    matched: number;
+    recorded: number;
+    alertsCreated: number;
+    error?: string;
+  }>;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     ...(init?.headers as Record<string, string> | undefined),
@@ -320,6 +356,24 @@ export const api = {
   runDuePriceChecks: () =>
     request<{ checked: number; skippedOwned: number }>('/api/pricing/check-due', {
       method: 'POST',
+    }),
+  syncCamelRss: () =>
+    request<CamelRssSyncResult>('/api/pricing/camel-rss/sync', {
+      method: 'POST',
+    }),
+  clipPrice: (payload: {
+    url: string;
+    price?: number | string;
+    priceCents?: number;
+    listPrice?: number | string | null;
+    listPriceCents?: number | null;
+    inStock?: boolean;
+    title?: string;
+    itemId?: string;
+  }) =>
+    request<ClipPriceResponse>('/api/pricing/clip', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   // Alerts

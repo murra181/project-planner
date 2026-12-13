@@ -54,6 +54,9 @@ export const SnapshotSourceSchema = z.enum([
   'manual',
   'csv_import',
   'webhook',
+  'api',
+  'rss',
+  'clipper',
 ]);
 export type SnapshotSource = z.infer<typeof SnapshotSourceSchema>;
 
@@ -292,10 +295,74 @@ export const NotificationsConfigSchema = z.object({
 });
 export type NotificationsConfig = z.infer<typeof NotificationsConfigSchema>;
 
+export const CustomApiProviderSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(120),
+  enabled: z.boolean().default(true),
+  retailers: z.array(z.union([RetailerTypeSchema, z.literal('*')])).default([]),
+  urlTemplate: z.string().min(1).max(2000),
+  method: z.enum(['GET', 'POST']).default('GET'),
+  apiKey: z.string().max(500).default(''),
+  headers: z.record(z.string(), z.string()).default({}),
+  priceJsonPath: z.string().min(1).max(300),
+  listPriceJsonPath: z.string().max(300).default(''),
+  inStockJsonPath: z.string().max(300).default(''),
+  priceUnit: z.enum(['dollars', 'cents']).default('dollars'),
+});
+export type CustomApiProvider = z.infer<typeof CustomApiProviderSchema>;
+
+export const PriceProvidersConfigSchema = z.object({
+  serpapi: z.object({
+    enabled: z.boolean().default(false),
+    apiKey: z.string().max(500).default(''),
+    retailers: z.array(RetailerTypeSchema).default(['home_depot', 'lowes']),
+    useGoogleShoppingFallback: z.boolean().default(true),
+    zipCode: z.string().max(20).default(''),
+  }),
+  bestbuy: z.object({
+    enabled: z.boolean().default(false),
+    apiKey: z.string().max(500).default(''),
+  }),
+  customApis: z.array(CustomApiProviderSchema).default([]),
+});
+export type PriceProvidersConfig = z.infer<typeof PriceProvidersConfigSchema>;
+
+export const CamelRssFeedSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(120).default('Watchlist Feed'),
+  url: z.string().url().max(2000),
+  enabled: z.boolean().default(true),
+  lastSyncedAt: z.string().nullable().optional().default(null),
+  lastError: z.string().nullable().optional().default(null),
+  lastMatchedCount: z.number().int().nonnegative().optional().default(0),
+});
+export type CamelRssFeed = z.infer<typeof CamelRssFeedSchema>;
+
+export const CamelRssConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  checkIntervalMinutes: z.number().int().min(15).max(1440).default(60),
+  feeds: z.array(CamelRssFeedSchema).default([]),
+});
+export type CamelRssConfig = z.infer<typeof CamelRssConfigSchema>;
+
+export const ClipPriceRequestSchema = z.object({
+  url: z.string().url().max(2000),
+  price: z.union([z.number(), z.string()]).optional(),
+  priceCents: z.number().int().positive().optional(),
+  listPrice: z.union([z.number(), z.string()]).nullable().optional(),
+  listPriceCents: z.number().int().positive().nullable().optional(),
+  inStock: z.boolean().optional().default(true),
+  title: z.string().max(400).optional(),
+  itemId: z.string().min(1).optional(),
+});
+export type ClipPriceRequest = z.infer<typeof ClipPriceRequestSchema>;
+
 export const AppSettingsSchema = z.object({
   saleDetector: SaleDetectorConfigSchema,
   scheduler: SchedulerConfigSchema,
   notifications: NotificationsConfigSchema,
+  priceProviders: PriceProvidersConfigSchema,
+  camelRss: CamelRssConfigSchema,
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
@@ -338,5 +405,24 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
       url: '',
       secret: '',
     },
+  },
+  priceProviders: {
+    serpapi: {
+      enabled: false,
+      apiKey: '',
+      retailers: ['home_depot', 'lowes'],
+      useGoogleShoppingFallback: true,
+      zipCode: '',
+    },
+    bestbuy: {
+      enabled: false,
+      apiKey: '',
+    },
+    customApis: [],
+  },
+  camelRss: {
+    enabled: false,
+    checkIntervalMinutes: 60,
+    feeds: [],
   },
 };

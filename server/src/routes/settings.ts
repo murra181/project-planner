@@ -1,6 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
-import { AppSettingsSchema } from '@workbench/shared';
 import { handleZodOrError, type AppContext } from './helpers.js';
 
 export const SESSION_COOKIE_NAME = 'wb_session';
@@ -89,8 +88,11 @@ export function registerSettingsRoutes(app: FastifyInstance, ctx: AppContext): v
 
   app.patch('/api/settings', async (req, reply) => {
     try {
-      const partial = AppSettingsSchema.deepPartial().parse(req.body);
-      const updated = ctx.settingsRepo.updateSettings(partial as never);
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return reply.code(400).send({ error: 'Expected JSON object for settings update' });
+      }
+      const updated = ctx.settingsRepo.updateSettings(body as Record<string, unknown>);
       return { settings: updated };
     } catch (err) {
       return handleZodOrError(err, reply);

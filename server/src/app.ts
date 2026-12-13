@@ -13,6 +13,8 @@ import { SettingsRepository } from './repositories/settingsRepo.js';
 import { NotificationDispatcher } from './notifications/notifier.js';
 import { HttpPriceAdapter } from './pricing/httpAdapter.js';
 import { PlaywrightPriceAdapter } from './pricing/playwrightAdapter.js';
+import { PriceProviderManager } from './pricing/providers/index.js';
+import { CamelRssService } from './pricing/camelRssService.js';
 import { PriceService } from './pricing/priceService.js';
 import { PriceScheduler } from './pricing/scheduler.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -59,19 +61,28 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
   const notifier = new NotificationDispatcher(fetchImpl);
   const httpAdapter = options.priceAdapter ?? new HttpPriceAdapter(fetchImpl);
   const playwrightAdapter = new PlaywrightPriceAdapter();
+  const providerManager = new PriceProviderManager(fetchImpl);
   const priceService = new PriceService(
     catalogRepo,
     pricingRepo,
     settingsRepo,
     notifier,
     httpAdapter,
-    playwrightAdapter
+    playwrightAdapter,
+    providerManager
+  );
+  const camelRssService = new CamelRssService(
+    pricingRepo,
+    settingsRepo,
+    priceService,
+    fetchImpl
   );
   const scheduler = new PriceScheduler(
     catalogRepo,
     pricingRepo,
     settingsRepo,
-    priceService
+    priceService,
+    camelRssService
   );
 
   const ctx: AppContext = {
@@ -82,12 +93,24 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
     settingsRepo,
     priceService,
     scheduler,
+    camelRssService,
     notifier,
   };
 
   const app = Fastify({ logger: false });
-  await app.register(cors, { origin: true, credentials: true });
+  await app.register(cors, {
+    origin: true,
+    credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Workbench-Token'],
+  });
   await app.register(cookie);
+
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (req.headers['access-control-request-private-network'] === 'true') {
+      reply.header('Access-Control-Allow-Private-Network', 'true');
+    }
+    return payload;
+  });
 
   app.addHook('onRequest', async (req, reply) => {
     const urlPath = req.url.split('?')[0];

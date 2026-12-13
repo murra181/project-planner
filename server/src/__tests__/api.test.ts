@@ -244,4 +244,298 @@ describe('Workbench API Integration', () => {
     expect(sentRequests.length).toBe(1);
     expect(sentRequests[0].url).toBe('https://ntfy.sh/workbench-test-topic');
   });
+
+  it('fetches prices via SerpApi (Home Depot), Best Buy API, and Custom JSON API providers', async () => {
+    const calledUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('serpapi.com') && url.includes('engine=home_depot_product')) {
+        return new Response(
+          JSON.stringify({
+            product_results: { price: 149.0, price_was: 199.0 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('api.bestbuy.com/v1/products/6505727.json')) {
+        return new Response(
+          JSON.stringify({
+            sku: 6505727,
+            salePrice: 499.99,
+            regularPrice: 599.99,
+            onlineAvailability: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('api.customstore.test/v1/item')) {
+        return new Response(
+          JSON.stringify({
+            data: { pricing: { current: '29.50', msrp: '39.99' }, available: true },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const { app } = await buildApp({
+      dbPath: ':memory:',
+      startScheduler: false,
+      fetchImpl: mockFetch,
+    });
+    appsToClose.push(app);
+
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/settings',
+      payload: {
+        priceProviders: {
+          serpapi: {
+            enabled: true,
+            apiKey: 'serp-test-key',
+            retailers: ['home_depot', 'lowes'],
+          },
+          bestbuy: {
+            enabled: true,
+            apiKey: 'bb-test-key',
+          },
+          customApis: [
+            {
+              id: 'custom-lowes',
+              name: 'Custom Store API',
+              enabled: true,
+              retailers: ['lowes'],
+              urlTemplate: 'https://api.customstore.test/v1/item?sku={sku}&key={apiKey}',
+              method: 'GET',
+              apiKey: 'custom-secret',
+              headers: {},
+              priceJsonPath: 'data.pricing.current',
+              listPriceJsonPath: 'data.pricing.msrp',
+              inStockJsonPath: 'data.available',
+              priceUnit: 'dollars',
+            },
+          ],
+        },
+      },
+    });
+    expect(patchRes.statusCode).toBe(200);
+
+    const imp = await app.inject({
+      method: 'POST',
+      url: '/api/import/plan',
+      payload: {
+        version: 1,
+        project: { name: 'Bathroom Reno', category: 'home_renovation' },
+        items: [
+          {
+            name: 'Pocket Door Frame',
+            itemType: 'material',
+            listings: [
+              { url: 'https://www.homedepot.com/p/Johnson-Pocket-Door/315426491' },
+            ],
+          },
+          {
+            name: 'Mini Lab Server',
+            itemType: 'material',
+            listings: [
+              { url: 'https://www.bestbuy.com/site/apple-mac-mini/6505727.p?skuId=6505727' },
+            ],
+          },
+          {
+            name: 'Drywall Screws',
+            itemType: 'material',
+            listings: [
+              { url: 'https://www.lowes.com/pd/Grip-Rite-Drywall-Screws/5014289103' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(imp.statusCode).toBe(201);
+
+    const cat = await app.inject({ method: 'GET', url: '/api/catalog' });
+    const items = cat.json().items as Array<{
+      name: string;
+      listings: Array<{ id: string }>;
+    }>;
+
+    const hdId = items.find((i) => i.name === 'Pocket Door Frame')!.listings[0].id;
+    const bbId = items.find((i) => i.name === 'Mini Lab Server')!.listings[0].id;
+    const lwId = items.find((i) => i.name === 'Drywall Screws')!.listings[0].id;
+
+    const hdCheck = await app.inject({ method: 'POST', url: `/api/listings/${hdId}/check` });
+    expect(hdCheck.statusCode).toBe(200);
+    expect(hdCheck.json().outcome.fetchResult.status).toBe('ok');
+    expect(hdCheck.json().outcome.fetchResult.priceCents).toBe(14900);
+    expect(hdCheck.json().outcome.fetchResult.listPriceCents).toBe(19900);
+
+    const bbCheck = await app.inject({ method: 'POST', url: `/api/listings/${bbId}/check` });
+    expect(bbCheck.statusCode).toBe(200);
+    expect(bbCheck.json().outcome.fetchResult.priceCents).toBe(49999);
+
+    const lwCheck = await app.inject({ method: 'POST', url: `/api/listings/${lwId}/check` });
+    expect(lwCheck.statusCode).toBe(200);
+    expect(lwCheck.json().outcome.fetchResult.priceCents).toBe(2950);
+    expect(lwCheck.json().outcome.fetchResult.listPriceCents).toBe(3999);
+
+    const hdHistory = await app.inject({ method: 'GET', url: `/api/listings/${hdId}/history` });
+    expect(hdHistory.json().snapshots[0].source).toBe('api');
+    expect(calledUrls.some((u) => u.includes('product_id=315426491'))).toBe(true);
+    expect(calledUrls.some((u) => u.includes('6505727.json'))).toBe(true);
+    expect(calledUrls.some((u) => u.includes('sku=5014289103'))).toBe(true);
+  });
+
+  it('syncs CamelCamelCamel watchlist RSS feed, detects real sale, and clips prices via bookmarklet endpoint', async () => {
+    const ntfyPosts: string[] = [];
+    const sampleRss = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>CamelCamelCamel Watchlist</title>
+    <item>
+      <title>10G SFP+ Switch - Down to $139.99 from $199.99</title>
+      <link>https://camelcamelcamel.com/product/B07NF3K74H</link>
+      <description>Current Price: $139.99</description>
+      <pubDate>${new Date().toUTCString()}</pubDate>
+    </item>
+  </channel>
+</rss>`;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url === 'https://camelcamelcamel.com/watchlist/test.rss') {
+        return new Response(sampleRss, {
+          status: 200,
+          headers: { 'Content-Type': 'application/rss+xml' },
+        });
+      }
+      if (url.startsWith('https://ntfy.sh/')) {
+        ntfyPosts.push(String(init?.body ?? ''));
+        return new Response('ok', { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const { app, ctx } = await buildApp({
+      dbPath: ':memory:',
+      startScheduler: false,
+      fetchImpl: mockFetch,
+    });
+    appsToClose.push(app);
+
+    await app.inject({
+      method: 'PATCH',
+      url: '/api/settings',
+      payload: {
+        notifications: {
+          ntfy: {
+            enabled: true,
+            serverUrl: 'https://ntfy.sh',
+            topic: 'wb-camel-test',
+          },
+        },
+        camelRss: {
+          enabled: true,
+          checkIntervalMinutes: 60,
+          feeds: [
+            {
+              id: 'feed-1',
+              name: 'My Camel List',
+              url: 'https://camelcamelcamel.com/watchlist/test.rss',
+              enabled: true,
+            },
+          ],
+        },
+      },
+    });
+
+    const imp = await app.inject({
+      method: 'POST',
+      url: '/api/import/plan',
+      payload: {
+        version: 1,
+        project: { name: 'Home Lab', category: 'homelab' },
+        items: [
+          {
+            name: '10G SFP+ Switch',
+            itemType: 'material',
+            seededBaselineDollars: 200,
+            listings: [
+              { url: 'https://www.amazon.com/dp/B07NF3K74H' },
+              { url: 'https://www.homedepot.com/p/Klein-Tester/203195019' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(imp.statusCode).toBe(201);
+
+    const cat = await app.inject({ method: 'GET', url: '/api/catalog' });
+    const item = cat.json().items[0];
+    const amzListing = item.listings.find((l: { retailer: string }) => l.retailer === 'amazon');
+
+    // Sync RSS -> should match ASIN B07NF3K74H, record snapshot, and fire real-sale ntfy alert
+    const sync1 = await app.inject({ method: 'POST', url: '/api/pricing/camel-rss/sync' });
+    expect(sync1.statusCode).toBe(200);
+    expect(sync1.json().itemsParsed).toBe(1);
+    expect(sync1.json().listingsMatched).toBe(1);
+    expect(sync1.json().snapshotsRecorded).toBe(1);
+    expect(sync1.json().alertsCreated).toBe(1);
+    expect(ntfyPosts.length).toBe(1);
+
+    const hist = await app.inject({
+      method: 'GET',
+      url: `/api/listings/${amzListing.id}/history`,
+    });
+    expect(hist.json().snapshots[0].source).toBe('rss');
+    expect(hist.json().snapshots[0].priceCents).toBe(13999);
+
+    // Re-syncing immediately with unchanged price should deduplicate
+    const sync2 = await app.inject({ method: 'POST', url: '/api/pricing/camel-rss/sync' });
+    expect(sync2.statusCode).toBe(200);
+    expect(sync2.json().snapshotsRecorded).toBe(0);
+
+    // Browser Price Clipper matching Home Depot URL by SKU even with extra query params
+    const clipRes = await app.inject({
+      method: 'POST',
+      url: '/api/pricing/clip',
+      payload: {
+        url: 'https://www.homedepot.com/p/Klein-Tester/203195019?mtc=SEM-Test',
+        price: '$44.97',
+      },
+    });
+    expect(clipRes.statusCode).toBe(200);
+    expect(clipRes.json().matched).toBe(true);
+    expect(clipRes.json().results[0].priceCents).toBe(4497);
+    expect(ctx.pricingRepo.getLatestSnapshotForListing(clipRes.json().results[0].listingId)?.source).toBe(
+      'clipper'
+    );
+
+    // Unmatched URL returns matched: false
+    const unmatchedClip = await app.inject({
+      method: 'POST',
+      url: '/api/pricing/clip',
+      payload: {
+        url: 'https://www.lowes.com/pd/Unlisted-Item/999888777',
+        price: 19.99,
+      },
+    });
+    expect(unmatchedClip.statusCode).toBe(200);
+    expect(unmatchedClip.json().matched).toBe(false);
+
+    // Providing itemId attaches the listing and logs the price
+    const attachClip = await app.inject({
+      method: 'POST',
+      url: '/api/pricing/clip',
+      payload: {
+        url: 'https://www.lowes.com/pd/Unlisted-Item/999888777',
+        price: 19.99,
+        itemId: item.id,
+      },
+    });
+    expect(attachClip.statusCode).toBe(200);
+    expect(attachClip.json().matched).toBe(true);
+    expect(attachClip.json().createdListing).toBe(true);
+  });
 });

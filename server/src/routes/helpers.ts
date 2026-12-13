@@ -7,6 +7,7 @@ import type { PricingRepository } from '../repositories/pricingRepo.js';
 import type { SettingsRepository } from '../repositories/settingsRepo.js';
 import type { PriceService } from '../pricing/priceService.js';
 import type { PriceScheduler } from '../pricing/scheduler.js';
+import type { CamelRssService } from '../pricing/camelRssService.js';
 import type { NotificationDispatcher } from '../notifications/notifier.js';
 
 export interface AppContext {
@@ -17,6 +18,7 @@ export interface AppContext {
   settingsRepo: SettingsRepository;
   priceService: PriceService;
   scheduler: PriceScheduler;
+  camelRssService: CamelRssService;
   notifier: NotificationDispatcher;
 }
 

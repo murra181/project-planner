@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  ClipPriceRequestSchema,
   CreateListingSchema,
   CsvImportSchema,
   ManualPriceSnapshotSchema,
@@ -184,5 +185,37 @@ export function registerListingRoutes(app: FastifyInstance, ctx: AppContext): vo
   app.post('/api/pricing/check-due', async () => {
     const result = await ctx.scheduler.runDueChecksNow();
     return result;
+  });
+
+  app.post('/api/pricing/camel-rss/sync', async () => {
+    const summary = await ctx.camelRssService.syncAllFeeds();
+    return summary;
+  });
+
+  app.post('/api/pricing/clip', async (req, reply) => {
+    try {
+      const parsed = ClipPriceRequestSchema.parse(req.body);
+      const priceCents =
+        parsed.priceCents ?? parsePriceToCents(parsed.price ?? null);
+      if (!priceCents) {
+        return reply
+          .code(400)
+          .send({ error: 'Provide a valid positive priceCents or price' });
+      }
+      const listPriceCents =
+        parsed.listPriceCents ?? parsePriceToCents(parsed.listPrice ?? null);
+
+      const outcome = await ctx.priceService.clipPrice({
+        url: parsed.url,
+        priceCents,
+        listPriceCents,
+        inStock: parsed.inStock,
+        title: parsed.title,
+        itemId: parsed.itemId,
+      });
+      return outcome;
+    } catch (err) {
+      return handleZodOrError(err, reply);
+    }
   });
 }

@@ -6,7 +6,7 @@ client/dist/
 client/dev-dist/
 data/
 .env
-plans/*.local.json
+plans/
 coverage/
 *.log
 *.tsbuildinfo

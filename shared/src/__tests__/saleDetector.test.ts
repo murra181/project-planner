@@ -4,7 +4,11 @@ import {
   shouldSendAlert,
   type PriceSnapshotInput,
 } from '../saleDetector.js';
-import { normalizeListingUrl, extractAmazonAsin } from '../retailers.js';
+import {
+  normalizeListingUrl,
+  extractAmazonAsin,
+  extractCamelOrAmazonAsin,
+} from '../retailers.js';
 
 function makeDailySnapshots(
   daysAgoList: Array<{ daysAgo: number; priceCents: number; listPriceCents?: number }>,
@@ -176,16 +180,36 @@ describe('Retailer URL normalizer', () => {
     expect(norm.keepaUrl).toBe('https://keepa.com/#!product/1-B09V3KXJPB');
   });
 
-  it('detects Home Depot and Lowes URLs', () => {
+  it('detects Home Depot, Lowes, Best Buy SKUs and CamelCamelCamel ASINs', () => {
+    const hd = normalizeListingUrl(
+      'https://www.homedepot.com/p/Milwaukee-M18-Drill/315426491'
+    );
+    expect(hd.retailer).toBe('home_depot');
+    expect(hd.externalSku).toBe('315426491');
+
+    const lw = normalizeListingUrl(
+      'https://www.lowes.com/pd/DEWALT-20V-Max-Drill/5014289103'
+    );
+    expect(lw.retailer).toBe('lowes');
+    expect(lw.externalSku).toBe('5014289103');
+
+    const bb1 = normalizeListingUrl(
+      'https://www.bestbuy.com/site/apple-mac-mini/6505727.p?skuId=6505727'
+    );
+    expect(bb1.retailer).toBe('best_buy');
+    expect(bb1.externalSku).toBe('6505727');
+
+    const bb2 = normalizeListingUrl(
+      'https://www.bestbuy.com/site/product-name/6543210.p'
+    );
+    expect(bb2.retailer).toBe('best_buy');
+    expect(bb2.externalSku).toBe('6543210');
+
     expect(
-      normalizeListingUrl(
-        'https://www.homedepot.com/p/Milwaukee-M18-Drill/315426491'
-      ).retailer
-    ).toBe('home_depot');
+      extractCamelOrAmazonAsin('https://camelcamelcamel.com/product/B07NF3K74H')
+    ).toBe('B07NF3K74H');
     expect(
-      normalizeListingUrl(
-        'https://www.lowes.com/pd/DEWALT-20V-Max-Drill/5014289103'
-      ).retailer
-    ).toBe('lowes');
+      extractCamelOrAmazonAsin('https://us.camelcamelcamel.com/product/b09v3kxjpb?context=top_drops')
+    ).toBe('B09V3KXJPB');
   });
 });

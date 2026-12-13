@@ -1,14 +1,17 @@
 import {
   evaluateRealSale,
+  normalizeListingUrl,
   retailerDisplayName,
   shouldSendAlert,
+  type RetailerType,
   type SaleEvaluationResult,
   type SnapshotSource,
 } from '@workbench/shared';
 import type { CatalogRepository } from '../repositories/catalogRepo.js';
-import type { PricingRepository } from '../repositories/pricingRepo.js';
+import type { PricingRepository, ListingRecord } from '../repositories/pricingRepo.js';
 import type { SettingsRepository } from '../repositories/settingsRepo.js';
 import type { NotificationDispatcher } from '../notifications/notifier.js';
+import type { PriceProviderManager } from './providers/index.js';
 import type { PriceFetcherAdapter, PriceFetchResult } from './types.js';
 
 export interface CheckListingOutcome {
@@ -19,6 +22,26 @@ export interface CheckListingOutcome {
   channelsSent: string[];
 }
 
+export interface ClipPriceResultItem {
+  listingId: string;
+  itemId: string;
+  itemName: string;
+  retailer: RetailerType;
+  priceCents: number;
+  evaluation: SaleEvaluationResult;
+  alertCreated: boolean;
+  channelsSent: string[];
+}
+
+export interface ClipPriceOutcome {
+  matched: boolean;
+  createdListing: boolean;
+  normalizedUrl: string;
+  retailer: RetailerType;
+  externalSku: string | null;
+  results: ClipPriceResultItem[];
+}
+
 export class PriceService {
   constructor(
     private readonly catalogRepo: CatalogRepository,
@@ -26,7 +49,8 @@ export class PriceService {
     private readonly settingsRepo: SettingsRepository,
     private readonly notifier: NotificationDispatcher,
     private readonly httpAdapter: PriceFetcherAdapter,
-    private readonly playwrightAdapter?: PriceFetcherAdapter
+    private readonly playwrightAdapter?: PriceFetcherAdapter,
+    private readonly providerManager?: PriceProviderManager
   ) {}
 
   async checkListing(listingId: string, now: Date = new Date()): Promise<CheckListingOutcome> {
@@ -36,14 +60,31 @@ export class PriceService {
     }
 
     const settings = this.settingsRepo.getSettings();
-    let result = await this.httpAdapter.fetchPrice(listing.url, listing.retailer);
+    const item = this.catalogRepo.findById(listing.itemId);
+    let snapshotSource: SnapshotSource = 'auto';
+    let result: PriceFetchResult | null = null;
 
-    if (
-      result.status === 'error' &&
-      process.env.ENABLE_PLAYWRIGHT === 'true' &&
-      this.playwrightAdapter
-    ) {
-      result = await this.playwrightAdapter.fetchPrice(listing.url, listing.retailer);
+    if (this.providerManager) {
+      const apiRes = await this.providerManager.tryFetch({
+        listing,
+        itemName: item?.name ? String(item.name) : undefined,
+        settings,
+      });
+      if (apiRes) {
+        result = apiRes;
+        snapshotSource = 'api';
+      }
+    }
+
+    if (!result) {
+      result = await this.httpAdapter.fetchPrice(listing.url, listing.retailer);
+      if (
+        result.status === 'error' &&
+        process.env.ENABLE_PLAYWRIGHT === 'true' &&
+        this.playwrightAdapter
+      ) {
+        result = await this.playwrightAdapter.fetchPrice(listing.url, listing.retailer);
+      }
     }
 
     const nextCheckAfter = this.computeNextCheckAfter(
@@ -62,7 +103,7 @@ export class PriceService {
       inStock: result.inStock,
       error: result.error,
       nextCheckAfter,
-      source: 'auto',
+      source: snapshotSource,
       capturedAt: now.toISOString(),
     });
 
@@ -154,6 +195,84 @@ export class PriceService {
       evaluation: outcome.evaluation,
       alertCreated: outcome.alertCreated,
       channelsSent: outcome.channelsSent,
+    };
+  }
+
+  async clipPrice(params: {
+    url: string;
+    priceCents: number;
+    listPriceCents?: number | null;
+    inStock?: boolean;
+    title?: string;
+    itemId?: string;
+  }): Promise<ClipPriceOutcome> {
+    const norm = normalizeListingUrl(params.url);
+    let matches: ListingRecord[] = this.pricingRepo.findListingsByNormalizedUrl(
+      norm.normalizedUrl
+    );
+    if (matches.length === 0 && norm.externalSku) {
+      matches = this.pricingRepo.findListingsByRetailerAndSku(
+        norm.retailer,
+        norm.externalSku
+      );
+    }
+
+    let createdListing = false;
+    if (matches.length === 0 && params.itemId) {
+      const targetItem = this.catalogRepo.findById(params.itemId);
+      if (targetItem) {
+        const res = this.pricingRepo.createListing(
+          params.itemId,
+          params.url,
+          params.title ? params.title.slice(0, 80) : 'Clipped Listing',
+          true
+        );
+        matches = [res.listing];
+        createdListing = res.created;
+      }
+    }
+
+    if (matches.length === 0) {
+      return {
+        matched: false,
+        createdListing: false,
+        normalizedUrl: norm.normalizedUrl,
+        retailer: norm.retailer,
+        externalSku: norm.externalSku,
+        results: [],
+      };
+    }
+
+    const results: ClipPriceResultItem[] = [];
+    for (const listing of matches) {
+      const outcome = await this.recordManualOrImportedPrice({
+        listingId: listing.id,
+        priceCents: params.priceCents,
+        listPriceCents: params.listPriceCents ?? null,
+        inStock: params.inStock !== false,
+        source: 'clipper',
+        evaluateAlert: true,
+      });
+      const item = this.catalogRepo.findById(listing.itemId);
+      results.push({
+        listingId: listing.id,
+        itemId: listing.itemId,
+        itemName: item?.name ? String(item.name) : 'Catalog Item',
+        retailer: listing.retailer,
+        priceCents: params.priceCents,
+        evaluation: outcome.evaluation,
+        alertCreated: outcome.alertCreated,
+        channelsSent: outcome.channelsSent,
+      });
+    }
+
+    return {
+      matched: true,
+      createdListing,
+      normalizedUrl: norm.normalizedUrl,
+      retailer: norm.retailer,
+      externalSku: norm.externalSku,
+      results,
     };
   }
 

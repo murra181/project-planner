@@ -27,6 +27,45 @@ export class SettingsRepository {
       .run(key, JSON.stringify(value), now);
   }
 
+  private mergeWithDefaults(base: AppSettings, incoming: Record<string, unknown> | null | undefined): AppSettings {
+    const src = (incoming && typeof incoming === 'object' ? incoming : {}) as Record<string, any>;
+    const notifications = src.notifications ?? {};
+    const priceProviders = src.priceProviders ?? {};
+    const camelRss = src.camelRss ?? {};
+
+    return AppSettingsSchema.parse({
+      saleDetector: { ...base.saleDetector, ...(src.saleDetector ?? {}) },
+      scheduler: { ...base.scheduler, ...(src.scheduler ?? {}) },
+      notifications: {
+        ntfy: { ...base.notifications.ntfy, ...(notifications.ntfy ?? {}) },
+        pushover: {
+          ...base.notifications.pushover,
+          ...(notifications.pushover ?? {}),
+        },
+        gotify: { ...base.notifications.gotify, ...(notifications.gotify ?? {}) },
+        webhook: { ...base.notifications.webhook, ...(notifications.webhook ?? {}) },
+      },
+      priceProviders: {
+        serpapi: {
+          ...base.priceProviders.serpapi,
+          ...(priceProviders.serpapi ?? {}),
+        },
+        bestbuy: {
+          ...base.priceProviders.bestbuy,
+          ...(priceProviders.bestbuy ?? {}),
+        },
+        customApis: Array.isArray(priceProviders.customApis)
+          ? priceProviders.customApis
+          : base.priceProviders.customApis,
+      },
+      camelRss: {
+        ...base.camelRss,
+        ...camelRss,
+        feeds: Array.isArray(camelRss.feeds) ? camelRss.feeds : base.camelRss.feeds,
+      },
+    });
+  }
+
   getSettings(): AppSettings {
     const raw = this.getRaw('app_settings');
     if (!raw) {
@@ -34,39 +73,43 @@ export class SettingsRepository {
       return structuredClone(DEFAULT_APP_SETTINGS);
     }
     try {
-      const parsed = JSON.parse(raw);
-      return AppSettingsSchema.parse({
-        saleDetector: { ...DEFAULT_APP_SETTINGS.saleDetector, ...parsed?.saleDetector },
-        scheduler: { ...DEFAULT_APP_SETTINGS.scheduler, ...parsed?.scheduler },
-        notifications: {
-          ntfy: { ...DEFAULT_APP_SETTINGS.notifications.ntfy, ...parsed?.notifications?.ntfy },
-          pushover: {
-            ...DEFAULT_APP_SETTINGS.notifications.pushover,
-            ...parsed?.notifications?.pushover,
-          },
-          gotify: { ...DEFAULT_APP_SETTINGS.notifications.gotify, ...parsed?.notifications?.gotify },
-          webhook: { ...DEFAULT_APP_SETTINGS.notifications.webhook, ...parsed?.notifications?.webhook },
-        },
-      });
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      return this.mergeWithDefaults(DEFAULT_APP_SETTINGS, parsed);
     } catch {
       return structuredClone(DEFAULT_APP_SETTINGS);
     }
   }
 
-  updateSettings(partial: Partial<AppSettings>): AppSettings {
+  updateSettings(partial: Record<string, unknown>): AppSettings {
     const current = this.getSettings();
-    const merged: AppSettings = AppSettingsSchema.parse({
-      saleDetector: { ...current.saleDetector, ...partial.saleDetector },
-      scheduler: { ...current.scheduler, ...partial.scheduler },
-      notifications: {
-        ntfy: { ...current.notifications.ntfy, ...partial.notifications?.ntfy },
-        pushover: { ...current.notifications.pushover, ...partial.notifications?.pushover },
-        gotify: { ...current.notifications.gotify, ...partial.notifications?.gotify },
-        webhook: { ...current.notifications.webhook, ...partial.notifications?.webhook },
-      },
-    });
+    const merged = this.mergeWithDefaults(current, partial);
     this.setRaw('app_settings', merged);
     return merged;
+  }
+
+  updateCamelFeedStatus(
+    feedId: string,
+    status: { lastSyncedAt: string; lastError: string | null; lastMatchedCount: number }
+  ): void {
+    const current = this.getSettings();
+    const nextFeeds = current.camelRss.feeds.map((feed) =>
+      feed.id === feedId
+        ? {
+            ...feed,
+            lastSyncedAt: status.lastSyncedAt,
+            lastError: status.lastError,
+            lastMatchedCount: status.lastMatchedCount,
+          }
+        : feed
+    );
+    const updated: AppSettings = {
+      ...current,
+      camelRss: {
+        ...current.camelRss,
+        feeds: nextFeeds,
+      },
+    };
+    this.setRaw('app_settings', updated);
   }
 
   getApiToken(): string {
